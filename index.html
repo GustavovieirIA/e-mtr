@@ -2049,7 +2049,7 @@
     const sit = String(m.situacao || '');
     const pendente = dialeto === 'sinir'
       ? !/receb|cancel|armaz|recus/i.test(sit)
-      : Number(m.situacaoManifestoCodigo) === 1;
+      : ![3, 4, 9].includes(Number(m.situacaoManifestoCodigo));   // FEAM: só recebido, cancelado e armaz. temp. ficam fora (antes exigia código 1 e barrava os "Salvo")
     if (!pendente) return [bnBloqueada(l, 'Não recebe baixa: ' + (sit || 'situação desconhecida'), m)];
 
     const itens = m.itens || [];

@@ -20,6 +20,13 @@ const LOTE = 6;
 const MAX_NUMEROS = 60;
 const SEM_RESPOSTA = Symbol('sem-resposta');
 
+// Pendente de baixa no FEAM = tudo que não foi recebido, cancelado nem foi para
+// armazenamento temporário. Antes só valia o código 1, e os MTRs "Salvo" do
+// login de Ubá vinham com outro código: a consulta voltava 0 pendente(s) de 81
+// (caso Divinésia, 2026-12-03). O código pode vir como texto: comparar com Number().
+const FEAM_FORA_DA_BAIXA = [3, 4, 9];
+export const pendenteFeam = codigo => !FEAM_FORA_DA_BAIXA.includes(Number(codigo));
+
 const SITUACOES = {
   1: 'Emitido (aguarda baixa)',
   3: 'Recebido',
@@ -78,7 +85,7 @@ async function consultaFeam(apiBase, form) {
 
   const todos = buscados.filter(m => m && typeof m === 'object' && m.manifestoCodigo !== undefined);
   const manifests = todos
-    .filter(m => m.situacaoManifestoCodigo === 1)      // 1 = emitido, aguardando baixa
+    .filter(m => pendenteFeam(m.situacaoManifestoCodigo))
     .map(normalizaManifestoFeam);
 
   return {
@@ -101,7 +108,7 @@ function normalizaManifestoFeam(m) {
     nomeMotorista:      m.manifTransportadorNomeMotorista || '',
     placaVeiculo:       m.manifTransportadorPlacaVeiculo  || '',
     situacaoManifestoCodigo: m.situacaoManifestoCodigo,
-    situacao: SITUACOES[m.situacaoManifestoCodigo] || `Situação ${m.situacaoManifestoCodigo}`,
+    situacao: SITUACOES[Number(m.situacaoManifestoCodigo)] || `Situação ${m.situacaoManifestoCodigo}`,
     itens: (m.itemManifestoJSONs || []).map(it => ({
       codigoSequencial: it.codigoSequencial,
       residuo:          it.residuo,
