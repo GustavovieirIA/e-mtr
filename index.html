@@ -2874,7 +2874,7 @@
     ['TANGARA FOODS','39787056002117','gerador','direto','bituruna'],
     ['RIO BRANCO ALIMENTOS VRB','05017780000287','gerador','direto','leopoldina'],
     ['FRIRED EUGENOPOLIS','11437997000168','gerador','direto','leopoldina'],
-    ['LATICINIOS BENVITA - BOM JESUS','68512094000111','gerador','direto','leopoldina'],
+    ['LATICINIOS BENVITA - BOM JESUS','68512094000111,68512094000464','gerador','direto','leopoldina'],
     ['RIO BRANCO ALIMENTOS LEOPOLDINA','05017780002301','gerador','direto','leopoldina'],
     ['BRITVIC','07604556002694','gerador','direto','leopoldina'],
     ['LATICINIOS PORTO ALEGRE','66301334000103','gerador','direto','bituruna'],
@@ -2905,6 +2905,8 @@
   let _concResultado = null;   // saída do motor de conciliação
 
   const concDig  = v => String(v == null ? '' : v).replace(/\D/g, '');
+  // um gerador pode ter mais de um CNPJ (ex.: Benvita …0111 e …0464), separados por vírgula
+  const concCnpjs = v => String(v == null ? '' : v).split(/[,;/\s]+/).map(concDig).filter(Boolean);
   const concNorm = s => String(s || '').toUpperCase().replace(/\s+/g, ' ').trim();
 
   function concCadastro() {
@@ -3235,7 +3237,7 @@
     const todas = pesagens.map(rotear).sort((a, b) => a.dt.localeCompare(b.dt) || a.id - b.id);
 
     const candidatos = (p, cad) => manifests.filter(m => !m.usado && (m.sistema === p.sistema || (p.sistema === 'feam' && m.sistema.startsWith('feam:')))
-      && (cad.papel === 'transportador' ? m.cnpjTransp : m.cnpjGer) === concDig(cad.cnpj));
+      && concCnpjs(cad.cnpj).includes(cad.papel === 'transportador' ? m.cnpjTransp : m.cnpjGer));
 
     // agrupa pesagens por entrada de cadastro (o padrão 'lote' precisa da série toda)
     const grupos = new Map();
@@ -3453,10 +3455,10 @@
   function concMtrsLivres(x) {
     const r = _concResultado, cad = x.p.cad;
     if (!r?.todos || !cad) return [];
-    const cnpj = concDig(cad.cnpj);
+    const cnpjs = concCnpjs(cad.cnpj);
     return r.todos.filter(m => !m.usado
       && (m.sistema === x.p.sistema || (x.p.sistema === 'feam' && m.sistema.startsWith('feam:')))
-      && (cad.papel === 'transportador' ? m.cnpjTransp : m.cnpjGer) === cnpj
+      && cnpjs.includes(cad.papel === 'transportador' ? m.cnpjTransp : m.cnpjGer)
       && !(x.removidos || []).includes(m))
       .sort((a, b) => (b.dt || '').localeCompare(a.dt || ''));
   }
@@ -3705,7 +3707,7 @@
       + opts.map(([v, l]) => `<option value="${v}" ${v === val ? 'selected' : ''}>${l}</option>`).join('') + '</select>';
     tr.innerHTML = `
       <td><input type="text" value="${e.nome.replace(/"/g, '&quot;')}" style="width:100%;padding:5px;border:1px solid #E5E7EB;border-radius:6px;font-size:.8rem"></td>
-      <td><input type="text" value="${e.cnpj}" placeholder="só números" maxlength="14" style="width:130px;padding:5px;border:1px solid #E5E7EB;border-radius:6px;font-size:.8rem;font-family:monospace"></td>
+      <td><input type="text" value="${e.cnpj}" placeholder="só números; vários: separe por vírgula" style="width:170px;padding:5px;border:1px solid #E5E7EB;border-radius:6px;font-size:.8rem;font-family:monospace"></td>
       <td>${sel([['gerador','Gerador'],['transportador','Transportador']], e.papel)}</td>
       <td>${sel([['direto','Direto'],['consolidador','Consolidador'],['lote','Lote']], e.padrao)}</td>
       <td>${sel([['leopoldina','FEAM Leopoldina'],['bituruna','FEAM Bituruna'],['sinir','SINIR'],['inea','INEA-RJ']], e.sistema)}</td>
@@ -3715,7 +3717,7 @@
   function concSalvarCadastro() {
     const linhas = [...document.querySelectorAll('#cad-tbody tr')].map(tr => {
       const inp = tr.querySelectorAll('input'); const sels = tr.querySelectorAll('select');
-      return { nome: concNorm(inp[0].value), cnpj: concDig(inp[1].value),
+      return { nome: concNorm(inp[0].value), cnpj: concCnpjs(inp[1].value).join(','),
                papel: sels[0].value, padrao: sels[1].value, sistema: sels[2].value };
     }).filter(e => e.nome);
     localStorage.setItem('mtr_cadastro_v1', JSON.stringify(linhas));
