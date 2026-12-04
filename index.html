@@ -940,7 +940,7 @@
 
       <div class="field" style="max-width:320px;margin-top:16px">
         <label for="conc-janela">Janela de data <span class="opt">dias entre a emissão do MTR e a pesagem</span></label>
-        <input type="number" id="conc-janela" min="1" max="20" step="1" value="7" onchange="concSalvarJanela()" />
+        <input type="number" id="conc-janela" min="1" max="60" step="1" value="7" onchange="concSalvarJanela()" />
       </div>
 
       <div style="display:flex;gap:10px;align-items:center;margin-top:14px;flex-wrap:wrap">
@@ -2856,7 +2856,7 @@
   // Janela do padrão direto: até quantos dias antes da pesagem o MTR pode ter
   // sido emitido. A busca no órgão começa 20 dias antes da primeira pesagem,
   // então 20 é o teto.
-  const CONC_JANELA_PADRAO = 7, CONC_JANELA_MAX = 20;
+  const CONC_JANELA_PADRAO = 7, CONC_JANELA_MAX = 60;
   function concJanela() {
     const n = parseInt(document.getElementById('conc-janela')?.value, 10);
     return Number.isFinite(n) ? Math.min(CONC_JANELA_MAX, Math.max(1, n)) : CONC_JANELA_PADRAO;
@@ -3059,7 +3059,7 @@
     document.getElementById('conc-resultados').style.display = 'none';
 
     const datas = _concPesagens.map(p => p.dt).sort();
-    const ini = concAddDias(datas[0], -20);                       // lote é emitido antes
+    const ini = concAddDias(datas[0], -Math.max(20, concJanela()));  // MTR pode ser usado semanas depois
     const fim = concAddDias(datas[datas.length - 1], 1);          // dataFim é exclusivo
     // O FEAM recusa consulta com mais de 30 dias (Erro 902) — quebra em
     // janelas de 28 e junta os resultados.
@@ -3183,6 +3183,34 @@
     return total;
   }
 
+  // Combinação de MTRs (com peso conhecido) cuja soma mais se aproxima de alvo.
+  // Usa os 16 mais recentes (2^16 combinações, rápido no navegador); no empate
+  // fica a de MTRs mais novos. Devolve { itens, dif } ou null.
+  function concMelhorCombinacao(cands, alvo) {
+    const c = cands.filter(x => x.m.t != null && x.m.t > 0)
+      .sort((a, b) => a.d - b.d).slice(0, 16);
+    if (!c.length || !(alvo > 0)) return null;
+    let melhor = null;
+    for (let mask = 1; mask < (1 << c.length); mask++) {
+      let soma = 0, idade = 0;
+      for (let k = 0; k < c.length; k++) if (mask & (1 << k)) { soma += c[k].m.t; idade += c[k].d; }
+      const dif = Math.abs(soma - alvo) / alvo;
+      if (!melhor || dif < melhor.dif - 1e-9 || (Math.abs(dif - melhor.dif) < 1e-9 && idade < melhor.idade))
+        melhor = { mask, dif, idade };
+    }
+    return { dif: melhor.dif, itens: c.filter((_, k) => melhor.mask & (1 << k)) };
+  }
+
+  // Recalcula soma, diferença e cor de uma proposta (usado ao tirar/pôr MTR do rateio).
+  function concAvaliar(x) {
+    x.soma = x.mtrs.reduce((s, m) => s + (m.t ?? 0), 0);
+    x.semUnidade = x.mtrs.some(m => m.t == null);
+    x.dif = (!x.semUnidade && x.soma > 0) ? Math.abs(x.soma - x.p.t) / x.p.t : null;
+    x.cor = !x.mtrs.length || x.semUnidade || x.dif == null ? 'vermelha'
+          : x.dif <= CONC_TOL_VERDE ? 'verde' : x.dif <= CONC_TOL_AMARELA ? 'amarela' : 'vermelha';
+    if (x.dias > 1 && x.cor === 'verde') x.cor = 'amarela';
+  }
+
   // ── motor ──
   function concConciliar(pesagens, manifests, cadastro, janela = 1) {
     const porNome = {};
@@ -3242,7 +3270,11 @@
           propor(p, grupo);
         }
       } else {
-        for (const p of pes) {
+        // transportador: no mesmo dia, a descarga mais pesada escolhe primeiro
+        // (precisa de mais MTRs; a leve, como o lodo, não rouba os dela)
+        const ordem = cad.padrao === 'consolidador'
+          ? pes.slice().sort((a, b) => a.dt.localeCompare(b.dt) || b.t - a.t) : pes;
+        for (const p of ordem) {
           // só MTR emitido até a data da pesagem
           const todos = candidatos(p, cad)
             .map(m => ({ m, d: concDifDias(p.dt, m.dt) })).filter(x => x.d >= 0);
@@ -3250,8 +3282,17 @@
           const pesoMaisProximo = (a, b) => Math.abs((a.m.t ?? 1e9) - p.t) - Math.abs((b.m.t ?? 1e9) - p.t);
 
           if (cad.padrao === 'consolidador') {
-            if (!perto.length) { res.semPar.push({ p, motivo: 'Nenhum MTR pendente do CNPJ no dia/véspera' }); continue; }
-            propor(p, perto.map(x => x.m));
+            // transportador (2026-12-04, regra aprovada pela Victoria): escolhe a
+            // combinação de MTRs em aberto que mais chega perto do peso da balança.
+            // Primeiro só dia/véspera; se não fechar, varre para trás até a janela.
+            let esc = concMelhorCombinacao(perto, p.t);
+            if (!esc || esc.dif > CONC_TOL_VERDE) {
+              const naJanela = todos.filter(x => x.d <= janela);
+              const amplo = concMelhorCombinacao(naJanela, p.t);
+              if (amplo && (!esc || amplo.dif < esc.dif)) esc = amplo;
+            }
+            if (!esc) { res.semPar.push({ p, motivo: `Nenhum MTR pendente do CNPJ até ${janela} dia(s) antes da pesagem` }); continue; }
+            propor(p, esc.itens.map(x => x.m), Math.max(...esc.itens.map(x => x.d)));
           } else if (perto.length) {
             // direto: 1 candidato casa; vários → o de peso mais próximo
             propor(p, [perto.slice().sort(pesoMaisProximo)[0].m]);
@@ -3274,7 +3315,7 @@
   }
 
   // ── renderização ──
-  function concRender() {
+  function concRender(semRolar) {
     const r = _concResultado;
     document.getElementById('conc-resultados').style.display = 'block';
     const nVerde = r.propostas.filter(x => x.cor === 'verde').length;
@@ -3293,7 +3334,11 @@
     tb.innerHTML = r.propostas.map((x, i) => {
       const [cor, rotCor] = CHIP[x.cor];
       const rot = x.dias > 1 ? `${rotCor} · MTR de ${x.dias} dias antes` : rotCor;
-      const mtrsHtml = x.mtrs.map(m => `<div style="white-space:nowrap"><strong>${m.num}</strong> <span style="color:#6B7280;font-size:.75rem">${m.dt.split('-').reverse().join('/')}</span></div>`).join('');
+      const dtCurta = m => m.dt.split('-').reverse().join('/');
+      const mtrsHtml = x.mtrs.map((m, j) => `<label style="display:flex;align-items:center;gap:5px;white-space:nowrap;cursor:pointer" title="Desmarque para tirar este MTR do rateio">
+          <input type="checkbox" checked onchange="concTirarMtr(${i},${j})" style="margin:0"><strong>${m.num}</strong> <span style="color:#6B7280;font-size:.75rem">${dtCurta(m)}</span></label>`).join('')
+        + (x.removidos || []).map((m, j) => `<label style="display:flex;align-items:center;gap:5px;white-space:nowrap;cursor:pointer;color:#9CA3AF" title="Marque para voltar ao rateio">
+          <input type="checkbox" onchange="concVoltarMtr(${i},${j})" style="margin:0"><s>${m.num}</s> <span style="font-size:.75rem">${dtCurta(m)} · fora</span></label>`).join('');
       const indHtml = x.semUnidade ? '<span style="color:#DC2626">unid.?</span>'
         : x.mtrs.map(m => `<div>${(m.t ?? 0).toFixed(3)}</div>`).join('');
       const nItens = x.mtrs.reduce((s, m) => s + (m.itens || []).length, 0);
@@ -3330,7 +3375,7 @@
        <td style="font-size:.75rem;font-family:monospace">${m.cnpjGer || '—'}</td><td style="font-size:.8rem">${m.situacao}</td></tr>`).join('');
     document.getElementById('conc-sec-armaz').style.display = r.armaz.length ? 'block' : 'none';
 
-    document.getElementById('conc-resultados').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    if (!semRolar) document.getElementById('conc-resultados').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
   // Resíduos de cada MTR da proposta, com o peso da balança aberto pela mesma
@@ -3365,6 +3410,24 @@
       <thead><tr><th>MTR</th><th>Resíduo</th><th>Indicado no MTR</th><th>Vai na baixa</th></tr></thead>
       <tbody>${linhas.join('')}</tbody></table>`;
   }
+  // Tirar/pôr um MTR no rateio da proposta e recalcular na hora.
+  function concMexerMtr(i, de, para, j) {
+    const r = _concResultado;
+    r.propostas.forEach((x, k) => { const ck = document.getElementById('conc-ck-' + k); if (ck && !ck.disabled) x.checked = ck.checked; });
+    const abertos = new Set(r.propostas.map((_, k) => k).filter(k => document.getElementById('conc-res-' + k)?.style.display === ''));
+    const x = r.propostas[i];
+    x.removidos ||= [];
+    const [m] = x[de].splice(j, 1);
+    x[para].push(m);
+    m.usado = para === 'mtrs';
+    concAvaliar(x);
+    if (x.cor === 'vermelha') x.checked = false;
+    concRender(true);
+    abertos.forEach(k => concToggleRes(k));
+  }
+  const concTirarMtr  = (i, j) => concMexerMtr(i, 'mtrs', 'removidos', j);
+  const concVoltarMtr = (i, j) => concMexerMtr(i, 'removidos', 'mtrs', j);
+
   function concToggleRes(i) {
     const tr = document.getElementById('conc-res-' + i), b = document.getElementById('conc-resbtn-' + i);
     const abrir = tr.style.display === 'none';
@@ -3388,6 +3451,7 @@
 
     for (const { x, i } of marcadas) {
       const st = document.getElementById('conc-st-' + i);
+      if (!x.mtrs.length) { erro++; st.className = 'status-err'; st.textContent = '❌ nenhum MTR no rateio'; continue; }
       st.className = 'status-wait'; st.style.color = ''; st.textContent = '⏳ Enviando…';
       const authDe = m => m.sistema.startsWith('feam:') ? concAuthDe(m.sistema.slice(5)) : concAuthDe(logins[x.p.sistema]);
       // rateio do peso da balança proporcional à quantidade indicada de cada MTR
