@@ -2867,7 +2867,7 @@
     localStorage.setItem('mtr_conc_janela', String(n));
   }
   const CONC_SEED = [
-    ['CIMVALPI - SAO PEDRO DOS FERROS','19243500000182','gerador','lote','bituruna'],
+    ['CIMVALPI - SAO PEDRO DOS FERROS','19243500000182','gerador','sequencial','bituruna'],
     ['CIMVALPI - SANTA CRUZ ESCALVADO','18316273000105','gerador','sequencial','bituruna'],
     ['CIACARNE','07946019000174','gerador','direto','bituruna'],
     ['LATICINIOS LEOLAC','47725835000172','gerador','direto','leopoldina'],
@@ -2916,11 +2916,12 @@
       // (2026-12-04: VRB, Fried Eugenópolis e Benvita entraram no padrão e
       // precisavam chegar a quem já tinha cadastro salvo)
       if (Array.isArray(c) && c.length) {
-        // migração única: Santa Cruz Escalvado passou de lote para sequencial
-        if (!localStorage.getItem('mtr_cad_mig_seq')) {
-          c.forEach(e => { if (concNorm(e.nome) === 'CIMVALPI - SANTA CRUZ ESCALVADO' && e.padrao === 'lote') e.padrao = 'sequencial'; });
+        // migração única: Santa Cruz Escalvado e São Pedro dos Ferros passaram de lote para sequencial
+        if (!localStorage.getItem('mtr_cad_mig_seq2')) {
+          const SEQ = ['CIMVALPI - SANTA CRUZ ESCALVADO', 'CIMVALPI - SAO PEDRO DOS FERROS'];
+          c.forEach(e => { if (SEQ.includes(concNorm(e.nome)) && e.padrao === 'lote') e.padrao = 'sequencial'; });
           localStorage.setItem('mtr_cadastro_v1', JSON.stringify(c));
-          localStorage.setItem('mtr_cad_mig_seq', '1');
+          localStorage.setItem('mtr_cad_mig_seq2', '1');
         }
         const tem = new Set(c.map(e => concNorm(e.nome)));
         return c.concat(CONC_SEED.filter(e => !tem.has(concNorm(e.nome))).map(e => ({ ...e })));
