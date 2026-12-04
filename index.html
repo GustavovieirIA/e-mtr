@@ -2868,7 +2868,7 @@
   }
   const CONC_SEED = [
     ['CIMVALPI - SAO PEDRO DOS FERROS','19243500000182','gerador','lote','bituruna'],
-    ['CIMVALPI - SANTA CRUZ ESCALVADO','18316273000105','gerador','lote','bituruna'],
+    ['CIMVALPI - SANTA CRUZ ESCALVADO','18316273000105','gerador','sequencial','bituruna'],
     ['CIACARNE','07946019000174','gerador','direto','bituruna'],
     ['LATICINIOS LEOLAC','47725835000172','gerador','direto','leopoldina'],
     ['TANGARA FOODS','39787056002117','gerador','direto','bituruna'],
@@ -2916,6 +2916,12 @@
       // (2026-12-04: VRB, Fried Eugenópolis e Benvita entraram no padrão e
       // precisavam chegar a quem já tinha cadastro salvo)
       if (Array.isArray(c) && c.length) {
+        // migração única: Santa Cruz Escalvado passou de lote para sequencial
+        if (!localStorage.getItem('mtr_cad_mig_seq')) {
+          c.forEach(e => { if (concNorm(e.nome) === 'CIMVALPI - SANTA CRUZ ESCALVADO' && e.padrao === 'lote') e.padrao = 'sequencial'; });
+          localStorage.setItem('mtr_cadastro_v1', JSON.stringify(c));
+          localStorage.setItem('mtr_cad_mig_seq', '1');
+        }
         const tem = new Set(c.map(e => concNorm(e.nome)));
         return c.concat(CONC_SEED.filter(e => !tem.has(concNorm(e.nome))).map(e => ({ ...e })));
       }
@@ -3267,7 +3273,17 @@
     };
 
     for (const { cad, pes } of grupos.values()) {
-      if (cad.padrao === 'lote') {
+      if (cad.padrao === 'sequencial') {
+        // sequencial (2026-12-04, pedido da Victoria para Santa Cruz Escalvado):
+        // o gerador emite os MTRs do mês de uma vez; cada descarga pega 1 MTR,
+        // sempre o mais antigo em aberto emitido até a data dela.
+        const fila = candidatos(pes[0], cad).sort((a, b) => a.dt.localeCompare(b.dt) || a.num.localeCompare(b.num));
+        for (const p of pes) {
+          const k = fila.findIndex(m => concDifDias(p.dt, m.dt) >= 0);
+          if (k < 0) { res.semPar.push({ p, motivo: 'Nenhum MTR em aberto emitido até a data da pesagem' }); continue; }
+          propor(p, fila.splice(k, 1));
+        }
+      } else if (cad.padrao === 'lote') {
         // fila cronológica: junta MTRs até a soma parar de melhorar
         const fila = candidatos(pes[0], cad).sort((a, b) => a.dt.localeCompare(b.dt) || a.num.localeCompare(b.num));
         for (const p of pes) {
@@ -3709,7 +3725,7 @@
       <td><input type="text" value="${e.nome.replace(/"/g, '&quot;')}" style="width:100%;padding:5px;border:1px solid #E5E7EB;border-radius:6px;font-size:.8rem"></td>
       <td><input type="text" value="${e.cnpj}" placeholder="só números; vários: separe por vírgula" style="width:170px;padding:5px;border:1px solid #E5E7EB;border-radius:6px;font-size:.8rem;font-family:monospace"></td>
       <td>${sel([['gerador','Gerador'],['transportador','Transportador']], e.papel)}</td>
-      <td>${sel([['direto','Direto'],['consolidador','Consolidador'],['lote','Lote']], e.padrao)}</td>
+      <td>${sel([['direto','Direto'],['consolidador','Consolidador'],['lote','Lote'],['sequencial','Sequencial (1 MTR por descarga, mais antigo primeiro)']], e.padrao)}</td>
       <td>${sel([['leopoldina','FEAM Leopoldina'],['bituruna','FEAM Bituruna'],['sinir','SINIR'],['inea','INEA-RJ']], e.sistema)}</td>
       <td><button class="btn-modal-cancel" style="padding:4px 8px;color:#DC2626" onclick="this.closest('tr').remove()">✕</button></td>`;
     document.getElementById('cad-tbody').appendChild(tr);
