@@ -83,17 +83,32 @@ async function consultaFeam(apiBase, form) {
     apiFetch(`${apiBase}/retornaManifestoPorNumero/${encodeURIComponent(num)}`, { headers })
   );
 
-  const todos = buscados.filter(m => m && typeof m === 'object' && m.manifestoCodigo !== undefined);
+  // A API pode responder 200 com o manifesto vazio (manifestoCodigo null) e o
+  // motivo em retornoCodigo/retorno. Esses não são MTR: ficam fora e o motivo
+  // vai para a mensagem (caso Ubá, 2026-12-04: 81 linhas "Situação null").
+  const todos = buscados.filter(m => m && typeof m === 'object' && m.manifestoCodigo != null);
+  const falhas = {};
+  buscados.forEach((m, i) => {
+    if (m && typeof m === 'object' && m.manifestoCodigo != null) return;
+    const motivo = (m && typeof m === 'object')
+      ? (m.retorno || m.mensagem || m.message || (m.retornoCodigo != null ? `código ${m.retornoCodigo}` : JSON.stringify(m).slice(0, 120)))
+      : String(m ?? 'sem resposta').slice(0, 120);
+    (falhas[motivo] ||= []).push(numeros[i]);
+  });
   const manifests = todos
     .filter(m => pendenteFeam(m.situacaoManifestoCodigo))
     .map(normalizaManifestoFeam);
 
+  const nFalhas = numeros.length - todos.length;
+  const detalhe = Object.entries(falhas)
+    .map(([motivo, nums]) => `${nums.length}× "${motivo}" (ex.: ${nums[0]})`).join(' · ');
   return {
     sucesso: true,
     total: todos.length,
     totalPendentes: manifests.length,
     manifests,
-    mensagem: `✅ ${manifests.length} MTR(s) pendente(s) de baixa (de ${todos.length} no período)`,
+    mensagem: `✅ ${manifests.length} MTR(s) pendente(s) de baixa (de ${todos.length} no período)`
+      + (nFalhas ? ` — ❌ ${nFalhas} de ${numeros.length} o órgão não devolveu: ${detalhe}` : ''),
   };
 }
 
