@@ -3617,7 +3617,7 @@
           'CNPJ Gerador': m.cnpjGer, 'Nome Gerador': m.raw.nomeGerador || _nomeMap[m.cnpjGer] || '',
           'CNPJ Transportador': m.cnpjTransp, 'Nome Transportador': m.raw.nomeTransportador || _nomeMap[m.cnpjTransp] || '',
           'Situação': m.situacao || 'Emitido (aguarda baixa)',
-          'Data de recebimento': aprovada ? dtBR(x.p.dt) : '',
+          'Data de recebimento': aprovada ? dtBR(m.dt && m.dt > x.p.dt ? m.dt : x.p.dt) : '',
           'Motorista': m.raw.nomeMotorista || MOTORISTA_PADRAO,
           'Placa': m.raw.placaVeiculo || x.p.placa || '',
           'Responsável pelo recebimento': 'Victoria Abrahão', 'Cargo': 'Analista ambiental',
@@ -3675,7 +3675,9 @@
 
   // monta o corpo da baixa no formato do dialeto; devolve null se a unidade não converte
   function concPayloadBaixa(m, pesagem, recebidaT, auth) {
-    const dataAAAAMMDD = pesagem.dt.replace(/-/g, '');
+    // o órgão recusa recebimento antes da expedição (Erro 910, SAUDALI 2026-12-04):
+    // se o MTR saiu depois da descarga, o recebimento vai com a data do MTR
+    const dataAAAAMMDD = (m.dt && m.dt > pesagem.dt ? m.dt : pesagem.dt).replace(/-/g, '');
     const itens = m.raw.itens || [];
     const totalInd = itens.reduce((s, it) => s + concPesoItem(it), 0);
     // converte a fatia recebida (em t) para a unidade de cada item
