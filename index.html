@@ -912,13 +912,9 @@
 
       <p class="section-title" style="margin-top:26px">2. Logins e MTRs</p>
       <div class="grid">
-        <div class="field">
-          <label>Login FEAM — Leopoldina</label>
-          <select id="conc-login-leopoldina" onchange="concSalvarLogins()"></select>
-        </div>
-        <div class="field">
-          <label>Login FEAM — Bituruna</label>
-          <select id="conc-login-bituruna" onchange="concSalvarLogins()"></select>
+        <div class="field" style="grid-column:1/-1">
+          <label>Logins FEAM <span class="opt">busca em todos os marcados de uma vez · cada login é cadastrado uma vez em ⚙ Configurações</span></label>
+          <div id="conc-logins-feam" style="display:flex;flex-wrap:wrap;gap:8px 22px;padding:6px 0;font-size:.88rem"></div>
         </div>
         <div class="field">
           <label>Login SINIR</label>
@@ -2925,9 +2921,39 @@
   }
 
   // ── logins por sistema ──
-  const CONC_SLOTS = ['leopoldina', 'bituruna', 'sinir', 'inea'];
+  const CONC_SLOTS = ['sinir', 'inea'];
+  // Logins FEAM marcados na Baixa s/ número (2026-12-04, pedido da Victoria):
+  // em vez de um login por aterro, busca em todos os marcados e dá baixa pelo
+  // login onde o MTR foi achado. O MTR do FEAM leva sistema 'feam:<perfil>'.
+  const concPerfisFeam = () => getPerfis().filter(p => (p.dialect || 'feam') !== 'sinir');
+  function concFeamMarcados() {
+    let ids = null;
+    try { ids = JSON.parse(localStorage.getItem('mtr_conc_feam') || 'null'); } catch {}
+    const todos = concPerfisFeam().map(p => p.id);
+    if (!Array.isArray(ids)) {
+      // 1ª vez: herda os logins de Leopoldina/Bituruna escolhidos antes; senão marca todos
+      const antigo = JSON.parse(localStorage.getItem('mtr_conc_logins') || '{}');
+      ids = [antigo.leopoldina, antigo.bituruna].filter(Boolean);
+      if (!ids.length) ids = todos;
+    }
+    return ids.filter(id => todos.includes(id));
+  }
+  const concNomeSistema = s => s.startsWith('feam:')
+    ? (getPerfis().find(p => p.id === s.slice(5))?.nome || 'FEAM')
+    : (CONC_SLOT_NOME[s] || s);
 
   function concInit() {
+    const marcados = concFeamMarcados();
+    const box = document.getElementById('conc-logins-feam');
+    if (box) {
+      const pf = concPerfisFeam();
+      box.innerHTML = pf.length ? pf.map(p => {
+        const ok = concAuthDe(p.id).ok;
+        return `<label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:500">
+          <input type="checkbox" class="conc-feam-ck" value="${p.id}" ${marcados.includes(p.id) ? 'checked' : ''} onchange="concSalvarLogins()">
+          ${p.nome}${ok ? '' : ' <span style="color:#B45309;font-size:.78rem">(sem senha)</span>'}</label>`;
+      }).join('') : '<span style="color:#B45309">Nenhum login FEAM cadastrado — crie em ⚙ Configurações.</span>';
+    }
     const janela = parseInt(localStorage.getItem('mtr_conc_janela'), 10);
     const campoJanela = document.getElementById('conc-janela');
     if (campoJanela && Number.isFinite(janela)) campoJanela.value = Math.min(CONC_JANELA_MAX, Math.max(1, janela));
@@ -2948,7 +2974,11 @@
     const l = {};
     for (const slot of CONC_SLOTS)
       l[slot] = document.getElementById('conc-login-' + slot).value;
-    localStorage.setItem('mtr_conc_logins', JSON.stringify(l));
+    const antigo = JSON.parse(localStorage.getItem('mtr_conc_logins') || '{}');
+    localStorage.setItem('mtr_conc_logins', JSON.stringify({ ...antigo, ...l }));
+    const box = document.getElementById('conc-logins-feam');
+    if (box) localStorage.setItem('mtr_conc_feam',
+      JSON.stringify([...box.querySelectorAll('.conc-feam-ck:checked')].map(c => c.value)));
   }
   function concAuthDe(perfilId) {
     const p = getPerfis().find(x => x.id === perfilId);
@@ -3042,9 +3072,11 @@
     const avisos = [];
     const buscas = [];
 
-    for (const slot of ['leopoldina', 'bituruna']) {
-      if (!logins[slot]) { avisos.push(`Login de ${slot} não configurado — pesagens desse aterro ficarão sem par.`); continue; }
-      const a = concAuthDe(logins[slot]);
+    const feam = concFeamMarcados();
+    if (!feam.length) avisos.push('Nenhum login FEAM marcado — pesagens do FEAM ficarão sem par.');
+    for (const id of feam) {
+      const slot = 'feam:' + id;
+      const a = concAuthDe(id);
       if (!a.ok) { avisos.push(`Credenciais incompletas em "${a.nome}" — configure em Configurações.`); continue; }
       buscas.push((async () => {
         const todos = [], msgs = [];
@@ -3089,12 +3121,15 @@
     const baixados = concBaixados();
     const manifests = [], armaz = [];
     let jaBaixados = 0;
+    const vistosNum = new Set();          // o mesmo MTR pode aparecer em dois logins
     for (const r of respostas) {
       if (r.erro) { avisos.push(`Consulta ${r.slot}: ${r.erro}`); continue; }
       if (r.j?.mensagem && r.j.mensagem.includes('❌')) { avisos.push(`Consulta ${r.slot}: ${r.j.mensagem}`); }
       for (const m of (r.j?.manifests || [])) {
         const num = String(m.manifestoCodigo || '');
         if (!num) continue;
+        if (vistosNum.has(num)) continue;
+        vistosNum.add(num);
         if (baixados[num]) { jaBaixados++; continue; }
         const sit = String(m.situacao || '');
         const norm = {
@@ -3116,6 +3151,17 @@
     concRender();
     btn.disabled = false; btn.textContent = 'Buscar MTRs e conciliar';
   }
+
+  // quantidade de um item em toneladas (null se a unidade não é kg nem t).
+  // O rateio entre resíduos usa isto: somar o número cru misturava kg com t.
+  function concItemT(it) {
+    const q = Number(it.quantidade) || 0;
+    const s = concNorm(it.unidadeSigla || '');
+    if (s) return /^T/.test(s) ? q : (/KG/.test(s) ? q / 1000 : null);
+    const u = Number(it.codigoUnidade);
+    return u === 4 ? q : u === 3 ? q / 1000 : null;
+  }
+  const concPesoItem = it => concItemT(it) ?? (Number(it.quantidade) || 0);
 
   // total indicado do MTR em toneladas; null quando alguma unidade não é conversível
   function concIndicadoT(m) {
@@ -3145,12 +3191,13 @@
     const res = { propostas: [], semPar: [], sobra: [], avisos: [] };
     const rotear = p => {
       const cad = porNome[p.gerLabel] || null;
-      const sistema = cad?.sistema || (/BITURUNA/.test(p.aterro) ? 'bituruna' : 'leopoldina');
+      const s = cad?.sistema;
+      const sistema = (s === 'sinir' || s === 'inea') ? s : 'feam';   // leopoldina/bituruna → logins FEAM marcados
       return { ...p, cad, sistema };
     };
     const todas = pesagens.map(rotear).sort((a, b) => a.dt.localeCompare(b.dt) || a.id - b.id);
 
-    const candidatos = (p, cad) => manifests.filter(m => !m.usado && m.sistema === p.sistema
+    const candidatos = (p, cad) => manifests.filter(m => !m.usado && (m.sistema === p.sistema || (p.sistema === 'feam' && m.sistema.startsWith('feam:')))
       && (cad.papel === 'transportador' ? m.cnpjTransp : m.cnpjGer) === concDig(cad.cnpj));
 
     // agrupa pesagens por entrada de cadastro (o padrão 'lote' precisa da série toda)
@@ -3249,17 +3296,21 @@
       const mtrsHtml = x.mtrs.map(m => `<div style="white-space:nowrap"><strong>${m.num}</strong> <span style="color:#6B7280;font-size:.75rem">${m.dt.split('-').reverse().join('/')}</span></div>`).join('');
       const indHtml = x.semUnidade ? '<span style="color:#DC2626">unid.?</span>'
         : x.mtrs.map(m => `<div>${(m.t ?? 0).toFixed(3)}</div>`).join('');
+      const nItens = x.mtrs.reduce((s, m) => s + (m.itens || []).length, 0);
+      const btnRes = nItens ? `<button type="button" onclick="concToggleRes(${i})" id="conc-resbtn-${i}"
+        style="background:none;border:0;padding:2px 0;color:#2563EB;cursor:pointer;font-size:.75rem">▸ resíduos (${nItens})</button>` : '';
       return `<tr>
         <td><input type="checkbox" id="conc-ck-${i}" ${x.checked ? 'checked' : ''}></td>
         <td>${x.p.n || '—'}</td>
         <td style="white-space:nowrap">${x.p.dt.split('-').reverse().join('/')}</td>
         <td style="font-size:.8rem">${x.p.gerLabel}</td>
         <td><strong>${x.p.t.toFixed(3)}</strong></td>
-        <td>${mtrsHtml}</td>
+        <td>${mtrsHtml}${btnRes}</td>
         <td style="font-size:.8rem">${indHtml}${x.mtrs.length > 1 ? `<div style="border-top:1px solid #EBEBEA;margin-top:2px">Σ ${x.soma.toFixed(3)}</div>` : ''}</td>
         <td style="color:${cor};font-weight:700">${x.dif == null ? '—' : (x.dif * 100).toFixed(1) + '%'}</td>
         <td><span class="status-wait" id="conc-st-${i}" style="color:${cor}">${rot}</span></td>
-      </tr>`;
+      </tr>
+      <tr id="conc-res-${i}" style="display:none;background:#FAFAF9"><td></td><td colspan="8">${concResiduosHtml(x)}</td></tr>`;
     }).join('');
     document.getElementById('conc-sec-propostas').style.display = r.propostas.length ? 'block' : 'none';
 
@@ -3271,7 +3322,7 @@
       `<tr><td><strong>${m.num}</strong></td><td>${m.dt ? m.dt.split('-').reverse().join('/') : '—'}</td>
        <td style="font-size:.75rem;font-family:monospace">${m.cnpjGer || '—'}</td>
        <td style="font-size:.75rem;font-family:monospace">${m.cnpjTransp || '—'}</td>
-       <td>${m.t == null ? '—' : m.t.toFixed(3)}</td><td>${m.sistema}</td></tr>`).join('');
+       <td>${m.t == null ? '—' : m.t.toFixed(3)}</td><td>${concNomeSistema(m.sistema)}</td></tr>`).join('');
     document.getElementById('conc-sec-sobra').style.display = r.sobra.length ? 'block' : 'none';
 
     document.getElementById('conc-tbody-armaz').innerHTML = r.armaz.map(m =>
@@ -3280,6 +3331,45 @@
     document.getElementById('conc-sec-armaz').style.display = r.armaz.length ? 'block' : 'none';
 
     document.getElementById('conc-resultados').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  // Resíduos de cada MTR da proposta, com o peso da balança aberto pela mesma
+  // conta da baixa: rateio entre os MTRs pela quantidade indicada e, dentro do
+  // MTR, entre os resíduos (pedido da Victoria, 2026-12-04).
+  function concResiduosHtml(x) {
+    const unid = it => {
+      const s = concNorm(it.unidadeSigla || '');
+      if (s) return /^T/.test(s) ? 't' : (/KG/.test(s) ? 'kg' : s.toLowerCase());
+      const u = Number(it.codigoUnidade);
+      return u === 4 ? 't' : u === 3 ? 'kg' : '?';
+    };
+    const fmt = (v, u) => v == null ? '—' : (u === 'kg' ? v.toLocaleString('pt-BR', { maximumFractionDigits: 1 }) : v.toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })) + ' ' + u;
+    const soma = x.soma > 0 ? x.soma : null;
+    const linhas = [];
+    for (const m of x.mtrs) {
+      const recebidaT = x.mtrs.length === 1 ? x.p.t : (soma ? x.p.t * ((m.t ?? 0) / soma) : x.p.t / x.mtrs.length);
+      const itens = m.itens || [];
+      const totalInd = itens.reduce((s, it) => s + concPesoItem(it), 0);
+      itens.forEach((it, k) => {
+        const u = unid(it);
+        const fatiaT = totalInd > 0 ? recebidaT * (concPesoItem(it) / totalInd) : recebidaT / (itens.length || 1);
+        const rec = u === 't' ? fatiaT : u === 'kg' ? fatiaT * 1000 : null;
+        linhas.push(`<tr>
+          <td>${k === 0 ? `<strong>${m.num}</strong>` : ''}</td>
+          <td style="font-family:monospace">${it.residuo ?? '—'}</td>
+          <td>${fmt(Number(it.quantidade) || 0, u)}</td>
+          <td><strong>${fmt(rec, u)}</strong></td></tr>`);
+      });
+    }
+    return `<table style="width:auto;font-size:.8rem;margin:4px 0 8px">
+      <thead><tr><th>MTR</th><th>Resíduo</th><th>Indicado no MTR</th><th>Vai na baixa</th></tr></thead>
+      <tbody>${linhas.join('')}</tbody></table>`;
+  }
+  function concToggleRes(i) {
+    const tr = document.getElementById('conc-res-' + i), b = document.getElementById('conc-resbtn-' + i);
+    const abrir = tr.style.display === 'none';
+    tr.style.display = abrir ? '' : 'none';
+    if (b) b.textContent = b.textContent.replace(abrir ? '▸' : '▾', abrir ? '▾' : '▸');
   }
 
   // ── processamento das baixas ──
@@ -3299,7 +3389,7 @@
     for (const { x, i } of marcadas) {
       const st = document.getElementById('conc-st-' + i);
       st.className = 'status-wait'; st.style.color = ''; st.textContent = '⏳ Enviando…';
-      const auth = concAuthDe(logins[x.p.sistema]);
+      const authDe = m => m.sistema.startsWith('feam:') ? concAuthDe(m.sistema.slice(5)) : concAuthDe(logins[x.p.sistema]);
       // rateio do peso da balança proporcional à quantidade indicada de cada MTR
       const soma = x.soma > 0 ? x.soma : null;
       let falhou = null;
@@ -3307,7 +3397,7 @@
       for (const m of x.mtrs) {
         const recebidaT = x.mtrs.length === 1 ? x.p.t
           : (soma ? x.p.t * ((m.t ?? 0) / soma) : x.p.t / x.mtrs.length);
-        const corpo = concPayloadBaixa(m, x.p, recebidaT, auth);
+        const corpo = concPayloadBaixa(m, x.p, recebidaT, authDe(m));
         if (!corpo) { falhou = `MTR ${m.num}: unidade não conversível`; break; }
         try {
           const resp = await fetch(apiURL('baixa'), {
@@ -3354,10 +3444,10 @@
 
     const linhasDoMtr = (m, base, fatiaT) => {
       const itens = (m.raw.itens || []).length ? m.raw.itens : [{}];
-      const totalRaw = itens.reduce((s, it) => s + (Number(it.quantidade) || 0), 0);
+      const totalRaw = itens.reduce((s, it) => s + concPesoItem(it), 0);
       return itens.map((it, k) => {
         const fatiaItemT = fatiaT == null ? null
-          : totalRaw > 0 ? fatiaT * ((Number(it.quantidade) || 0) / totalRaw) : fatiaT / itens.length;
+          : totalRaw > 0 ? fatiaT * (concPesoItem(it) / totalRaw) : fatiaT / itens.length;
         return { ...base,
           'Item': it.codigoSequencial ?? k + 1,
           'Qt. Indicada': it.quantidade ?? '',
@@ -3391,7 +3481,7 @@
           'Nº Pesagem': x.p.n, 'Data Pesagem': dtBR(x.p.dt), 'Peso Balança (t)': +x.p.t.toFixed(3),
           'Gerador na balança': x.p.gerLabel, 'Conciliação': status,
         };
-        for (const row of linhasDoMtr(m, base, fatiaT)) linhas.push({ sistema: x.p.sistema, row });
+        for (const row of linhasDoMtr(m, base, fatiaT)) linhas.push({ sistema: m.sistema, row });
       }
     }
     for (const m of r.sobra) {
@@ -3413,6 +3503,7 @@
     if (!sistemas.length) { alert('Nada para exportar.'); return; }
     const hoje = new Date().toLocaleDateString('pt-BR').replace(/\//g, '-');
 
+    let semParFeamFeito = false;
     for (const sistema of sistemas) {
       const rows = linhas.filter(l => l.sistema === sistema).map(l => l.row);
       const wb = XLSX.utils.book_new();
@@ -3423,7 +3514,9 @@
       XLSX.utils.book_append_sheet(wb, ws, 'Baixas');
 
       // pesagens sem MTR ficam numa aba própria, só para conferência
-      const semPar = r.semPar.filter(({ p }) => p.sistema === sistema);
+      const ehFeam = sistema.startsWith('feam:') && !semParFeamFeito;
+      if (ehFeam) semParFeamFeito = true;
+      const semPar = r.semPar.filter(({ p }) => p.sistema === sistema || (ehFeam && p.sistema === 'feam'));
       if (semPar.length) {
         const ws2 = XLSX.utils.json_to_sheet(semPar.map(({ p, motivo }) => ({
           'Nº Pesagem': p.n, 'Data': dtBR(p.dt), 'Placa': p.placa,
@@ -3432,7 +3525,7 @@
         ws2['!cols'] = [{wch:12},{wch:11},{wch:10},{wch:34},{wch:10},{wch:44}];
         XLSX.utils.book_append_sheet(wb, ws2, 'Pesagens sem MTR');
       }
-      XLSX.writeFile(wb, `Conciliacao_${CONC_SLOT_NOME[sistema].replace(/[^\w-]/g, '_')}_${hoje}.xlsx`);
+      XLSX.writeFile(wb, `Conciliacao_${concNomeSistema(sistema).replace(/[^\w-]/g, '_')}_${hoje}.xlsx`);
     }
   }
 
@@ -3440,7 +3533,7 @@
   function concPayloadBaixa(m, pesagem, recebidaT, auth) {
     const dataAAAAMMDD = pesagem.dt.replace(/-/g, '');
     const itens = m.raw.itens || [];
-    const totalInd = itens.reduce((s, it) => s + (Number(it.quantidade) || 0), 0);
+    const totalInd = itens.reduce((s, it) => s + concPesoItem(it), 0);
     // converte a fatia recebida (em t) para a unidade de cada item
     const qtNaUnidade = (it, fatiaT) => {
       const sigla = concNorm(it.unidadeSigla || '');
@@ -3450,7 +3543,7 @@
       if (u === 3) return fatiaT * 1000;
       return null;
     };
-    const fatiaDe = it => totalInd > 0 ? recebidaT * ((Number(it.quantidade) || 0) / totalInd) : recebidaT / (itens.length || 1);
+    const fatiaDe = it => totalInd > 0 ? recebidaT * (concPesoItem(it) / totalInd) : recebidaT / (itens.length || 1);
 
     if (auth.dialect === 'sinir') {
       const lista = itens.map(it => {
