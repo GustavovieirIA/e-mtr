@@ -965,7 +965,9 @@
           <div class="massa-table-wrap">
             <table class="results-table">
               <thead><tr>
-                <th></th><th>Pesagem</th><th>Data</th><th>Gerador (balança)</th>
+                <th><input type="checkbox" id="conc-ck-todos" title="Marcar/desmarcar todas"
+                  onchange="document.querySelectorAll('[id^=conc-ck-]:not(#conc-ck-todos)').forEach(c => { if (!c.disabled) c.checked = this.checked; })"></th>
+                <th>Pesagem</th><th>Data</th><th>Gerador (balança)</th>
                 <th>Balança (t)</th><th>MTR(s)</th><th>Indicado (t)</th><th>Dif.</th><th>Status</th>
               </tr></thead>
               <tbody id="conc-tbody-propostas"></tbody>
