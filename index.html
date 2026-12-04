@@ -2873,6 +2873,8 @@
     ['LATICINIOS LEOLAC','47725835000172','gerador','direto','leopoldina'],
     ['TANGARA FOODS','39787056002117','gerador','direto','bituruna'],
     ['RIO BRANCO ALIMENTOS VRB','05017780000287','gerador','direto','leopoldina'],
+    ['FRIRED EUGENOPOLIS','11437997000168','gerador','direto','leopoldina'],
+    ['LATICINIOS BENVITA - BOM JESUS','68512094000111','gerador','direto','leopoldina'],
     ['RIO BRANCO ALIMENTOS LEOPOLDINA','05017780002301','gerador','direto','leopoldina'],
     ['BRITVIC','07604556002694','gerador','direto','leopoldina'],
     ['LATICINIOS PORTO ALEGRE','66301334000103','gerador','direto','bituruna'],
@@ -2908,7 +2910,13 @@
   function concCadastro() {
     try {
       const c = JSON.parse(localStorage.getItem('mtr_cadastro_v1') || 'null');
-      if (Array.isArray(c) && c.length) return c;
+      // cadastro salvo + nomes novos do padrão que ainda não estão nele
+      // (2026-12-04: VRB, Fried Eugenópolis e Benvita entraram no padrão e
+      // precisavam chegar a quem já tinha cadastro salvo)
+      if (Array.isArray(c) && c.length) {
+        const tem = new Set(c.map(e => concNorm(e.nome)));
+        return c.concat(CONC_SEED.filter(e => !tem.has(concNorm(e.nome))).map(e => ({ ...e })));
+      }
     } catch {}
     return CONC_SEED.map(e => ({ ...e }));
   }
