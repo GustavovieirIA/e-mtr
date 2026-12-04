@@ -3203,6 +3203,7 @@
 
   // Recalcula soma, diferença e cor de uma proposta (usado ao tirar/pôr MTR do rateio).
   function concAvaliar(x) {
+    x.dias = Math.max(0, ...x.mtrs.map(m => m.dt ? concDifDias(x.p.dt, m.dt) : 0));
     x.soma = x.mtrs.reduce((s, m) => s + (m.t ?? 0), 0);
     x.semUnidade = x.mtrs.some(m => m.t == null);
     x.dif = (!x.semUnidade && x.soma > 0) ? Math.abs(x.soma - x.p.t) / x.p.t : null;
@@ -3311,6 +3312,7 @@
     }
 
     res.sobra = manifests.filter(m => !m.usado);
+    res.todos = manifests;              // para o "+ MTR" manual da proposta
     return res;
   }
 
@@ -3344,13 +3346,19 @@
       const nItens = x.mtrs.reduce((s, m) => s + (m.itens || []).length, 0);
       const btnRes = nItens ? `<button type="button" onclick="concToggleRes(${i})" id="conc-resbtn-${i}"
         style="background:none;border:0;padding:2px 0;color:#2563EB;cursor:pointer;font-size:.75rem">▸ resíduos (${nItens})</button>` : '';
+      const livres = concMtrsLivres(x);
+      const selAdd = livres.length ? `<select onchange="concAddMtr(${i}, this.value)"
+        style="margin-top:4px;font-size:.75rem;padding:2px 4px;border:1px solid #D6D3D1;border-radius:6px;max-width:220px">
+        <option value="">+ MTR (${livres.length} pendente${livres.length > 1 ? 's' : ''})</option>
+        ${livres.map(m => `<option value="${m.num}">${m.num} · ${m.dt ? m.dt.split('-').reverse().join('/') : '—'} · ${m.t == null ? 'sem peso' : m.t.toFixed(3) + ' t'}</option>`).join('')}
+      </select>` : '';
       return `<tr>
         <td><input type="checkbox" id="conc-ck-${i}" ${x.checked ? 'checked' : ''}></td>
         <td>${x.p.n || '—'}</td>
         <td style="white-space:nowrap">${x.p.dt.split('-').reverse().join('/')}</td>
         <td style="font-size:.8rem">${x.p.gerLabel}</td>
         <td><strong>${x.p.t.toFixed(3)}</strong></td>
-        <td>${mtrsHtml}${btnRes}</td>
+        <td>${mtrsHtml}${btnRes}${selAdd ? '<br>' + selAdd : ''}</td>
         <td style="font-size:.8rem">${indHtml}${x.mtrs.length > 1 ? `<div style="border-top:1px solid #EBEBEA;margin-top:2px">Σ ${x.soma.toFixed(3)}</div>` : ''}</td>
         <td style="color:${cor};font-weight:700">${x.dif == null ? '—' : (x.dif * 100).toFixed(1) + '%'}</td>
         <td><span class="status-wait" id="conc-st-${i}" style="color:${cor}">${rot}</span></td>
@@ -3411,19 +3419,47 @@
       <tbody>${linhas.join('')}</tbody></table>`;
   }
   // Tirar/pôr um MTR no rateio da proposta e recalcular na hora.
-  function concMexerMtr(i, de, para, j) {
+  function concAlterarProposta(i, mudar) {
     const r = _concResultado;
     r.propostas.forEach((x, k) => { const ck = document.getElementById('conc-ck-' + k); if (ck && !ck.disabled) x.checked = ck.checked; });
     const abertos = new Set(r.propostas.map((_, k) => k).filter(k => document.getElementById('conc-res-' + k)?.style.display === ''));
     const x = r.propostas[i];
     x.removidos ||= [];
-    const [m] = x[de].splice(j, 1);
-    x[para].push(m);
-    m.usado = para === 'mtrs';
+    mudar(x);
     concAvaliar(x);
     if (x.cor === 'vermelha') x.checked = false;
+    if (r.todos) r.sobra = r.todos.filter(m => !m.usado);
     concRender(true);
     abertos.forEach(k => concToggleRes(k));
+  }
+  function concMexerMtr(i, de, para, j) {
+    concAlterarProposta(i, x => {
+      if (para === 'mtrs' && x[de][j]?.usado) { alert('Esse MTR já entrou em outra proposta.'); return; }
+      const [m] = x[de].splice(j, 1);
+      x[para].push(m);
+      m.usado = para === 'mtrs';
+    });
+  }
+  // MTRs pendentes que não estão em nenhuma proposta, do mesmo CNPJ da pesagem
+  // (pedido da Victoria, 2026-12-04: acrescentar à mão um MTR de dias antes).
+  function concMtrsLivres(x) {
+    const r = _concResultado, cad = x.p.cad;
+    if (!r?.todos || !cad) return [];
+    const cnpj = concDig(cad.cnpj);
+    return r.todos.filter(m => !m.usado
+      && (m.sistema === x.p.sistema || (x.p.sistema === 'feam' && m.sistema.startsWith('feam:')))
+      && (cad.papel === 'transportador' ? m.cnpjTransp : m.cnpjGer) === cnpj
+      && !(x.removidos || []).includes(m))
+      .sort((a, b) => (b.dt || '').localeCompare(a.dt || ''));
+  }
+  function concAddMtr(i, num) {
+    if (!num) return;
+    concAlterarProposta(i, x => {
+      const m = _concResultado.todos.find(m => m.num === num && !m.usado);
+      if (!m) return;
+      m.usado = true;
+      x.mtrs.push(m);
+    });
   }
   const concTirarMtr  = (i, j) => concMexerMtr(i, 'mtrs', 'removidos', j);
   const concVoltarMtr = (i, j) => concMexerMtr(i, 'removidos', 'mtrs', j);
