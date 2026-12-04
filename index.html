@@ -2877,6 +2877,7 @@
     ['RIO BRANCO ALIMENTOS VRB','05017780000287','gerador','direto','leopoldina'],
     ['FRIRED EUGENOPOLIS','11437997000168','gerador','direto','leopoldina'],
     ['PLASTCAPA','01479589000115','gerador','direto','leopoldina'],
+    ['SAUDALI','00763832000160','gerador','posterior','bituruna'],
     ['LATICINIOS BENVITA - BOM JESUS','68512094000111,68512094000464','gerador','direto','leopoldina'],
     ['RIO BRANCO ALIMENTOS LEOPOLDINA','05017780002301','gerador','direto','leopoldina'],
     ['BRITVIC','07604556002694','gerador','direto','leopoldina'],
@@ -3082,7 +3083,7 @@
     // MTR pode ser usado semanas depois: Santa Cruz emitiu em 05/10 MTRs usados em
     // novembro (sequencial). Busca 60 dias antes da 1ª pesagem (ou a janela, se maior).
     const ini = concAddDias(datas[0], -Math.max(60, concJanela()));
-    const fim = concAddDias(datas[datas.length - 1], 1);          // dataFim é exclusivo
+    const fim = concAddDias(datas[datas.length - 1], 3);          // dataFim é exclusivo; +2 dias para o padrão posterior
     // O FEAM recusa consulta com mais de 30 dias (Erro 902) — quebra em
     // janelas de 28 e junta os resultados.
     const janelas = [];
@@ -3279,7 +3280,18 @@
     };
 
     for (const { cad, pes } of grupos.values()) {
-      if (cad.padrao === 'sequencial') {
+      if (cad.padrao === 'posterior') {
+        // posterior (2026-12-04, só SAUDALI, aprovado pela Victoria): a descarga é
+        // de noite e o MTR costuma sair no dia seguinte. Cada descarga pega 1 MTR,
+        // o de data mais perto entre o mesmo dia e 2 dias depois (mesmo dia primeiro).
+        for (const p of pes) {
+          const c = candidatos(p, cad).map(m => ({ m, d: concDifDias(m.dt, p.dt) }))
+            .filter(x => x.d >= 0 && x.d <= 2)
+            .sort((a, b) => a.d - b.d || Math.abs((a.m.t ?? 1e9) - p.t) - Math.abs((b.m.t ?? 1e9) - p.t));
+          if (!c.length) { res.semPar.push({ p, motivo: 'Nenhum MTR em aberto do mesmo dia até 2 dias depois da descarga' }); continue; }
+          propor(p, [c[0].m]);
+        }
+      } else if (cad.padrao === 'sequencial') {
         // sequencial (2026-12-04, pedido da Victoria para Santa Cruz Escalvado):
         // o gerador emite os MTRs do mês de uma vez; cada descarga pega 1 MTR,
         // sempre o mais antigo em aberto emitido até a data dela.
@@ -3731,7 +3743,7 @@
       <td><input type="text" value="${e.nome.replace(/"/g, '&quot;')}" style="width:100%;padding:5px;border:1px solid #E5E7EB;border-radius:6px;font-size:.8rem"></td>
       <td><input type="text" value="${e.cnpj}" placeholder="só números; vários: separe por vírgula" style="width:170px;padding:5px;border:1px solid #E5E7EB;border-radius:6px;font-size:.8rem;font-family:monospace"></td>
       <td>${sel([['gerador','Gerador'],['transportador','Transportador']], e.papel)}</td>
-      <td>${sel([['direto','Direto'],['consolidador','Consolidador'],['lote','Lote'],['sequencial','Sequencial (1 MTR por descarga, mais antigo primeiro)']], e.padrao)}</td>
+      <td>${sel([['direto','Direto'],['consolidador','Consolidador'],['lote','Lote'],['sequencial','Sequencial (1 MTR por descarga, mais antigo primeiro)'],['posterior','Posterior (MTR do mesmo dia até 2 dias depois)']], e.padrao)}</td>
       <td>${sel([['leopoldina','FEAM Leopoldina'],['bituruna','FEAM Bituruna'],['sinir','SINIR'],['inea','INEA-RJ']], e.sistema)}</td>
       <td><button class="btn-modal-cancel" style="padding:4px 8px;color:#DC2626" onclick="this.closest('tr').remove()">✕</button></td>`;
     document.getElementById('cad-tbody').appendChild(tr);
