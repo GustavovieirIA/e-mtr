@@ -78,7 +78,13 @@ async function consultaFeam(apiBase, form) {
     return { sucesso: true, total: 0, totalPendentes: 0, manifests: [], mensagem: '✅ Nenhum MTR encontrado no período' };
   }
 
-  const numeros = codigos.map(numeroDoBarcode);
+  // O nº do MTR (10 dígitos) fica numa posição do código de barras que muda
+  // conforme o login: no de Leopoldina começa no 10º dígito, no da União (Ubá)
+  // a leitura saía deslocada ("0112600190" no lugar de "112600190X") e o órgão
+  // respondia "Manifesto inválido" para todos (2026-12-04). Descobre a posição
+  // testando o 1º código e usa a mesma para o resto.
+  const pos = await posicaoDoNumero(apiBase, headers, String(codigos[0]));
+  const numeros = codigos.map(c => numeroDoBarcode(c, pos));
   const buscados = await emLotes(numeros, LOTE, num =>
     apiFetch(`${apiBase}/retornaManifestoPorNumero/${encodeURIComponent(num)}`, { headers })
   );
@@ -177,9 +183,20 @@ function respostaPorNumero(manifests, naoEncontrados, semResposta) {
 }
 
 // Barcode real tem 43 chars: 9 de prefixo + 10 do nº do manifesto + 3×8 de unidades.
-function numeroDoBarcode(barcode) {
+function numeroDoBarcode(barcode, pos = 9) {
   const s = String(barcode);
-  return s.length >= 19 ? s.substring(9, 19) : s.substring(0, 10);
+  return s.length >= pos + 10 ? s.substring(pos, pos + 10) : s.substring(0, 10);
+}
+
+async function posicaoDoNumero(apiBase, headers, barcode) {
+  for (const pos of [9, 10, 8, 11, 7]) {
+    if (barcode.length < pos + 10) continue;
+    try {
+      const m = await apiFetch(`${apiBase}/retornaManifestoPorNumero/${barcode.substring(pos, pos + 10)}`, { headers });
+      if (m && typeof m === 'object' && m.manifestoCodigo != null) return pos;
+    } catch { /* tenta a próxima posição */ }
+  }
+  return 9;
 }
 
 // ── API nova (SINIR / INEA): busca por número ────────────────────────────────
