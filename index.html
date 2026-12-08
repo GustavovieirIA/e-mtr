@@ -1163,10 +1163,14 @@
   // Credenciais completas? O SINIR desligou o login por senha em 01/08/2026:
   // lá vale o Token de Integração. CNPJ + unidade + senha seguem aceitos para o
   // INEA, que ainda usa o login antigo.
-  function _credOk(c, dialeto) {
-    return dialeto === 'sinir'
-      ? !!(c.tokenIntegracao || (c.cpfCnpj && c.unidade && c.senha))
-      : !!(c.pessoaCodigo && c.pessoaCnpj && c.usuarioCpf && c.senha);
+  // `url` = endereço da API do perfil: é por ele que se sabe se é o SINIR (só
+  // token) ou o INEA. Antes a senha antiga do SINIR contava como acesso pronto e
+  // toda busca abria com um erro vermelho de login (caso Ubá, 2026-12-08).
+  function _credOk(c, dialeto, url) {
+    if (dialeto !== 'sinir') return !!(c.pessoaCodigo && c.pessoaCnpj && c.usuarioCpf && c.senha);
+    if (c.tokenIntegracao) return true;
+    const soToken = /sinir\.gov\.br/i.test(c.apiBase || url || '');
+    return !soToken && !!(c.cpfCnpj && c.unidade && c.senha);
   }
   const _authSinir = c => ({ cpfCnpj: c.cpfCnpj, senha: c.senha, unidade: c.unidade, tokenIntegracao: c.tokenIntegracao });
 
@@ -1209,7 +1213,7 @@
 
   function _atualizaBtnConfig() {
     const c   = _cred();
-    const ok  = _credOk(c, dialetoAtivo());
+    const ok  = _credOk(c, dialetoAtivo(), perfilAtivo().url);
     const btn = document.getElementById('btn-config');
     if (!btn) return;
     btn.classList.toggle('sem-auth', !ok);
@@ -2167,9 +2171,10 @@
     _renderCSVPreview();
     const avisos = [];
     if (falhas.length) avisos.push('Login que não consultou: ' + falhas.join(' · ') + '. Os MTRs dele aparecem como não encontrados.');
-    if (naoAchados && semAcesso) {
-      avisos.push(`${naoAchados} MTR(s) não encontrado(s). Só procurei em: ${ondeProcurou}. `
-        + `Sem acesso configurado neste navegador: ${semAcesso}. ${BN_COMO_CONFIGURAR} Depois suba a planilha de novo.`);
+    if (naoAchados) {
+      avisos.push(`${naoAchados} MTR(s) não encontrado(s). Só procurei em: ${ondeProcurou}. ${BN_OUTRO_LOGIN}`
+        + (semAcesso ? ` Sem acesso configurado neste navegador: ${semAcesso}. ${BN_COMO_CONFIGURAR}` : '')
+        + ' Depois suba a planilha de novo.');
     }
     if (avisos.length) showResponse('resp-massa', '❌ ' + avisos.join('\n'), true);
 
@@ -2194,7 +2199,10 @@
   function bnSemAcesso() {
     return getPerfis().filter(p => !concAuthDe(p.id).ok).map(p => p.nome);
   }
-  const BN_COMO_CONFIGURAR = 'Para incluir, escolha o sistema no menu da esquerda e clique em Configurar acesso.';
+  const BN_COMO_CONFIGURAR = 'Para incluir, escolha o sistema no menu Sistema, à esquerda, e clique em Configurar acesso.';
+  // Quem tem mais de um CNPJ ou unidade no órgão precisa de um acesso para cada:
+  // trocar os dados do mesmo acesso apaga o anterior (caso Ubá, 2026-12-08).
+  const BN_OUTRO_LOGIN = 'Se o MTR é de outro CNPJ ou unidade, crie um acesso para ele em Sistema > "+ Adicionar acesso…", sem trocar os dados do acesso que já existe: a busca passa por todos.';
   function bnAtualizaLogin() {
     const el = document.getElementById('bn-login-nome');
     if (el) el.textContent = bnLogins().map(a => a.nome).join(', ') || 'nenhum ainda';
@@ -2700,7 +2708,7 @@
   }
 
   async function submitConsulta() {
-    if (!_credOk(_cred(), dialetoAtivo())) {
+    if (!_credOk(_cred(), dialetoAtivo(), perfilAtivo().url)) {
       showResponse('resp-consulta', `❌ Configure o acesso de ${perfilAtivo().nome} em Configurações antes de consultar.`, true); return;
     }
 
@@ -3008,7 +3016,7 @@
     const auth = dialect === 'sinir'
       ? _authSinir(c)
       : { pessoaCodigo: c.pessoaCodigo, pessoaCnpj: c.pessoaCnpj, usuarioCpf: c.usuarioCpf, senha: c.senha };
-    return { auth, apiBase: c.apiBase || p?.url || '', dialect, ok: _credOk(c, dialect), nome: p?.nome || perfilId };
+    return { auth, apiBase: c.apiBase || p?.url || '', dialect, ok: _credOk(c, dialect, p?.url), nome: p?.nome || perfilId };
   }
 
   // ── datas ──
